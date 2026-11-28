@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Paper Story</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #f5f0e6; /* kraft base */
+      font-family: 'Cormorant Garamond', serif;
+      overflow: hidden;
+      height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      color: #3a3224;
+    }
+    #canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-width: 800px;
+      max-height: 600px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.08);
+    }
+    #overlay {
+      position: absolute;
+      top: 0; left: 0; width: 100%; height: 100%;
+      pointer-events: none;
+      background: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"><rect width="100%" height="100%" fill="%23f5f0e6"/><path d="M0,0 L200,200 M200,0 L0,200" stroke="%23e8d9c5" stroke-width="0.5" opacity="0.3"/></svg>') repeat;
+    }
+    #subtitle {
+      position: absolute;
+      bottom: 8vh;
+      width: 100%;
+      text-align: center;
+      font-size: 1.5rem;
+      font-weight: 400;
+      line-height: 1.4;
+      letter-spacing: 0.02em;
+      max-width: 700px;
+      margin: 0 auto;
+      padding: 0 2rem;
+      color: #4a3f2e;
+      text-shadow: 0 1px 1px rgba(255,255,255,0.8);
+      opacity: 0;
+      transition: opacity 0.5s ease;
+    }
+    @media (max-width: 600px) {
+      #subtitle { font-size: 1.25rem; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div id="overlay"></div>
+  <div id="subtitle">What if the stories we tell… were already waiting in the folds of the world?</div>
+
+  <script>
+    // Paper texture generator
+    function drawPaperTexture(ctx, width, height) {
+      const tex = ctx.createPattern(
+        (function() {
+          const c = document.createElement('canvas');
+          const cctx = c.getContext('2d');
+          c.width = c.height = 64;
+          cctx.fillStyle = '#f5f0e6';
+          cctx.fillRect(0, 0, 64, 64);
+          for (let i = 0; i < 120; i++) {
+            const x = Math.random() * 64;
+            const y = Math.random() * 64;
+            const r = Math.random() * 0.8;
+            cctx.fillStyle = `rgba(232, 217, 197, ${Math.random() * 0.15})`;
+            cctx.beginPath();
+            cctx.arc(x, y, r, 0, Math.PI * 2);
+            cctx.fill();
+          }
+          return c;
+        })(),
+        'repeat'
+      );
+      ctx.fillStyle = tex;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // Element definitions
+    const elements = {
+      circle: { x: 0, y: 0, r: 80, spin: 0, wobble: 0 },
+      child: { x: -180, y: 0, scale: 0.8, wobble: 0, shadow: 0 },
+      tree: { x: 0, y: 0, scale: 0.9, wobble: 0, shadow: 0 },
+      book: { x: 180, y: 0, scale: 0.85, wobble: 0, shadow: 0 }
+    };
+
+    // Animation timeline (in frames at 60fps → 45s = 2700 frames)
+    const totalFrames = 2700;
+    let frame = 0;
+
+    // Audio setup
+    let audioContext;
+    let isAudioInitialized = false;
+
+    function initAudio() {
+      if (isAudioInitialized) return;
+      audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      isAudioInitialized = true;
+    }
+
+    function playTearSound() {
+      if (!audioContext) return;
+      const osc = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      osc.connect(gain);
+      gain.connect(audioContext.destination);
+      osc.frequency.setValueAtTime(120, audioContext.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(80, audioContext.currentTime + 0.4);
+      gain.gain.setValueAtTime(0.03, audioContext.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.4);
+      osc.start(audioContext.currentTime);
+      osc.stop(audioContext.currentTime + 0.4);
+    }
+
+    function playPageTurn() {
+      if (!audioContext) return;
+      const osc = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      osc.connect(gain);
+      gain.connect(audioContext.destination);
+      osc.frequency.setValueAtTime(180, audioContext.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(140, audioContext.currentTime + 0.3);
+      gain.gain.setValueAtTime(0.025, audioContext.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.3);
+      osc.start(audioContext.currentTime);
+      osc.stop(audioContext.currentTime + 0.3);
+    }
+
+    function playChime() {
+      if (!audioContext) return;
+      const osc = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      osc.connect(gain);
+      gain.connect(audioContext.destination);
+      osc.frequency.setValueAtTime(523.25, audioContext.currentTime); // C5
+      osc.frequency.exponentialRampToValueAtTime(440, audioContext.currentTime + 0.6);
+      gain.gain.setValueAtTime(0.05, audioContext.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioContext.currentTime + 0.6);
+      osc.start(audioContext.currentTime);
+      osc.stop(audioContext.currentTime + 0.6);
+    }
+
+    // Draw functions
+    function drawCircle(ctx, el) {
+      ctx.save();
+      ctx.translate(el.x, el.y);
+      ctx.rotate(el.spin);
+      ctx.fillStyle = '#d9c8a9'; // kraft
+      ctx.beginPath();
+      ctx.arc(0, 0, el.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawChild(ctx, el) {
+      ctx.save();
+      ctx.translate(el.x, el.y);
+      ctx.scale(el.scale, el.scale);
+      ctx.fillStyle = '#b8a68a'; // muted green skin tone
+      // head
+      ctx.beginPath();
+      ctx.arc(0, -30, 20, 0, Math.PI * 2);
+      ctx.fill();
+      // body
+      ctx.fillStyle = '#8a7c5c'; // ochre tunic
+      ctx.fillRect(-12, -10, 24, 40);
+      // legs
+      ctx.fillStyle = '#6b5e47';
+      ctx.fillRect(-6, 30, 6, 30);
+      ctx.fillRect(0, 30, 6, 30);
+      // eyes
+      ctx.fillStyle = '#3a3224';
+      ctx.fillRect(-8, -35, 4, 4);
+      ctx.fillRect(4, -35, 4, 4);
+      ctx.restore();
+    }
+
+    function drawTree(ctx, el) {
+      ctx.save();
+      ctx.translate(el.x, el.y);
+      ctx.scale(el.scale, el.scale);
+      // trunk
+      ctx.fillStyle = '#7a6a4f';
+      ctx.fillRect(-10, 0, 20, 120);
+      // canopy
+      ctx.fillStyle = '#8a9a7a';
+      ctx.beginPath();
+      ctx.arc(0, -40, 50, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(-30, -60, 35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(30, -60, 35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawBook(ctx, el) {
+      ctx.save();
+      ctx.translate(el.x, el.y);
+      ctx.scale(el.scale, el.scale);
+      // cover
+      ctx.fillStyle = '#c9b99b';
+      ctx.fillRect(-30, -40, 60, 80);
+      // spine
+      ctx.fillStyle = '#a9997b';
+      ctx.fillRect(-35, -40, 10, 80);
+      // pages
+      ctx.fillStyle = '#f5f0e6';
+      ctx.fillRect(-28, -38, 56, 76);
+      // title
+      ctx.fillStyle = '#4a3f2e';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('STORIES', 0, 0);
+      ctx.restore();
+    }
+
+    function drawShadow(ctx, x, y, size, alpha = 0.15) {
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = '#3a3224';
+      ctx.beginPath();
+      ctx.ellipse(x, y + size * 0.4, size * 0.8, size * 0.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Main render loop
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      elements.circle.x = canvas.width / 2;
+      elements.circle.y = canvas.height / 2;
+      elements.child.x = canvas.width / 2 - 180;
+      elements.tree.x = canvas.width / 2;
+      elements.book.x = canvas.width / 2 + 180;
+      elements.child.y = canvas.height / 2 + 40;
+      elements.tree.y = canvas.height / 2 + 40;
+      elements.book.y = canvas.height / 2 + 40;
+    }
+
+    window.addEventListener('resize', resize);
+    resize();
+
+    function animate() {
+      // Clear with paper texture
+      drawPaperTexture(ctx, canvas.width, canvas.height);
+
+      // Timeline logic
+      frame++;
+
+      // Phase 1: spinning circle (0–450 frames = 0–7.5s)
+      if (frame <= 450) {
+        elements.circle.spin += 0.02;
+        elements.circle.wobble = Math.sin(frame * 0.03) * 1.2;
+        drawCircle(ctx, elements.circle);
+      }
+      
+      // Phase 2: rip & separate (451–750 = 7.5–12.5s)
+      else if (frame <= 750) {
+        if (frame === 451) playTearSound();
+        
+        const t = (frame - 450) / 300; // 0→1
+        elements.circle.r *= (1 - t * 0.3);
+        
+        // child moves left
+        elements.child.x = canvas.width / 2 - 180 * (1 - t);
+        elements.child.y = canvas.height / 2 + 40 + Math.sin(frame * 0.05) * 3;
+        elements.child.wobble = Math.sin(frame * 0.12) * 2;
+        elements.child.shadow = t * 0.3;
+        
+        // tree stays center
+        elements.tree.x = canvas.width / 2 + Math.sin(frame * 0.07) * 2;
+        elements.tree.y = canvas.height / 2 + 40 + Math.sin(frame * 0.09) * 2;
+        elements.tree.wobble = Math.sin(frame * 0.14) * 2.5;
+        elements.tree.shadow = t * 0.3;
+        
+        // book moves right
+        elements.book.x = canvas.width / 2 + 180 * (1 - t);
+        elements.book.y = canvas.height / 2 + 40 + Math.sin(frame * 0.06) * 3;
+        elements.book.wobble = Math.sin(frame * 0.11) * 2;
+        elements.book.shadow = t * 0.3;
+        
+        drawCircle(ctx, elements.circle);
+        drawChild(ctx, elements.child);
+        drawTree(ctx, elements.tree);
+        drawBook(ctx, elements.book);
+        
+        // Shadows
+        drawShadow(ctx, elements.child.x, elements.child.y, 40, elements.child.shadow);
+        drawShadow(ctx, elements.tree.x, elements.tree.y, 60, elements.tree.shadow);
+        drawShadow(ctx, elements.book.x, elements.book.y, 45, elements.book.shadow);
+      }
+      
+      // Phase 3: settle & wobble (751–1800 = 12.5–30s)
+      else if (frame <= 1800) {
+        if (frame === 751) {
+          playPageTurn();
+          document.getElementById('subtitle').style.opacity = '1';
+        }
+        
+        elements.child.wobble = Math.sin(frame * 0.15) * 1.8;
+        elements.tree.wobble = Math.sin(frame * 0.17) * 2.2;
+        elements.book.wobble = Math.sin(frame * 0.13) * 1.6;
+        
+        drawChild(ctx, elements.child);
+        drawTree(ctx, elements.tree);
+        drawBook(ctx, elements.book);
+        
+        drawShadow(ctx, elements.child.x, elements.child.y, 40, 0.25);
+        drawShadow(ctx, elements.tree.x, elements.tree.y, 60, 0.25);
+        drawShadow(ctx, elements.book.x, elements.book.y, 45, 0.25);
+      }
+      
+      // Phase 4: interlock (1801–2400 = 30–40s)
+      else if (frame <= 2400) {
+        const t = (frame - 1800) / 600; // 0→1
+        
+        // Move toward center
+        elements.child.x += (canvas.width / 2 - 80 - elements.child.x) * 0.15;
+        elements.tree.x += (canvas.width / 2 - elements.tree.x) * 0.15;
+        elements.book.x += (canvas.width / 2 + 80 - elements.book.x) * 0.15;
+        
+        // Rotate slightly
+        elements.child.wobble = Math.sin(frame * 0.1) * (1 - t) * 1.2;
+        elements.tree.wobble = Math.sin(frame * 0.12) * (1 - t) * 1.5;
+        elements.book.wobble = Math.sin(frame * 0.09) * (1 - t) * 1.0;
+        
+        drawChild(ctx, elements.child);
+        drawTree(ctx, elements.tree);
+        drawBook(ctx, elements.book);
+        
+        drawShadow(ctx, elements.child.x, elements.child.y, 40, 0.25);
+        drawShadow(ctx, elements.tree.x, elements.tree.y, 60, 0.25);
+        drawShadow(ctx, elements.book.x, elements.book.y, 45, 0.25);
+      }
+      
+      // Phase 5: fade to grain (2401–2700 = 40–45s)
+      else {
+        if (frame === 2401) playChime();
+        
+        const t = (frame - 2400) / 300; // 0→1
+        
+        // Draw final interlocked state
+        drawChild(ctx, elements.child);
+        drawTree(ctx, elements.tree);
+        drawBook(ctx, elements.book);
+        
+        drawShadow(ctx, elements.child.x, elements.child.y, 40, 0.25);
+        drawShadow(ctx, elements.tree.x, elements.tree.y, 60, 0.25);
+        drawShadow(ctx, elements.book.x, elements.book.y, 45, 0.25);
+        
+        // Overlay fade
+        ctx.fillStyle = `rgba(245, 240, 230, ${t * 0.8})`;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      
+      requestAnimationFrame(animate);
+    }
+
+    // Initialize audio on first interaction
+    document.body.addEventListener('click', () => {
+      initAudio();
+      document.body.removeEventListener('click', arguments.callee);
+    }, { once: true });
+
+    animate();
+  </script>
+</body>
+</html>
